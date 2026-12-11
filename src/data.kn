@@ -71,8 +71,8 @@ installer = kron-installer
 #
 # Ejemplo para KDE/GNOME con alternativas:
 #[tools]
-#tool_update   = system-software-update  | yel-soft --updates | plasma-discover --mode Update | gnome-software --mode updates
-#tool_info     = dialog-information      | kcontrols --infocenter | kinfocenter | hardinfo
-#tool_store    = system-software-install | yel-soft | plasma-discover | gnome-software | synaptic
-#tool_browser  = web-browser             | xdg-open https://cuerdos.github.io
-#tool_recovery = drive-harddisk-system   | timeshift-launcher | timeshift
+#tool_update   = system-software-update  | yl-soft --updates | plasma-discover --mode Update | gnome-software --mode updates
+#tool_info     = dialog-information      | kontrol --infocenter | kinfocenter | hardinfo
+#tool_store    = system-software-install | yl-soft | plasma-discover | gnome-software | synaptic
+#tool_browser  = web-browser             | xdg-open https://cuerdos.es
+#tool_resources = system-software-install | kontrol --resources

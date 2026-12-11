@@ -22,16 +22,18 @@ from translations import T, set_language, get_language, get_language_pref, is_au
 # =============================================================================
 
 APP_ID      = "k-hello"
-APP_VERSION = "3.0"
+APP_VERSION = "3.1"
 APP_NAME    = "K-Hello"
 APP_AUTHOR  = "CuerdOS"
 APP_WEBSITE   = "https://cuerdos.es/"
 APP_WIKI      = "https://cuerdos.es/wiki/"
-APP_CHANGELOG = "https://cuerdos.github.io/changelogs.html"
+APP_CHANGELOG = "https://cuerdos.es/changelogs/"
 APP_NEWS      = "https://t.me/CuerdOS_Noticias"
 APP_KOFI      = "https://ko-fi.com/cuerdos"
 
 BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
+from icons import icon_ref  # noqa: E402
+
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 DATA_KN_FILE = os.path.join(BASE_DIR, "data.kn")
 
@@ -57,7 +59,6 @@ SOCIAL_LINKS = [
     ("social_telegram",  "telegram.svg",  "https://t.me/+GibSWjFc89Q2ODU8"),
     ("social_facebook",  "facebook.svg",  "https://www.facebook.com/share/1GSYsPb5gQ/"),
     ("social_instagram", "ig.svg",        "https://www.instagram.com/cuerdos_gnulinux"),
-    ("social_matrix",    "matrix.svg",    "https://matrix.to/#/%23cuerdos:matrix.org"),
     ("social_mastodon",  "mastodon.svg",  "https://mastodon.social/@cuerdos"),
 ]
 
@@ -65,37 +66,49 @@ SOCIAL_LINKS = [
 # Los iconos son nombres genéricos del tema del sistema (freedesktop icon
 # naming spec), para que se vean bien en cualquier tema de iconos instalado.
 _DEFAULT_TOOLS = [
+    # Orden por frecuencia de uso: las dos acciones más habituales ocupan las
+    # posiciones de mayor impacto visual (arriba a la izquierda).
     ("tool_update",   "tool_update",   "system-software-update",  [
-        ["yel-soft", "--updates"],
+        ["yl-soft", "--updates"],
         ["gnome-software", "--mode", "updates"],
         ["plasma-discover", "--mode", "Update"],
     ]),
-    ("tool_info",     "tool_info",     "dialog-information",      [
-        ["kcontrols", "--infocenter"],
-        ["kinfocenter"],
-        ["hardinfo"],
-    ]),
     ("tool_store",    "tool_store",    "system-software-install", [
-        ["yel-soft"],
+        ["yl-soft"],
         ["gnome-software"],
         ["plasma-discover"],
         ["synaptic"],
     ]),
-    ("tool_browser",  "tool_browser",  "applications-internet",   [
-        ["xdg-open", "https://cuerdos.github.io"],
+    ("tool_info",     "tool_info",     "dialog-information",      [
+        ["kontrol", "--infocenter"],
+        ["kinfocenter"],
+        ["hardinfo"],
     ]),
-    ("tool_recovery", "tool_recovery", "drive-harddisk-system",   [
-        ["pkexec", "timeshift-gtk"],
-        ["timeshift-launcher"],
-        ["timeshift"],
+    ("tool_browser",  "tool_browser",  "applications-internet",   [
+        ["xdg-open", "https://cuerdos.es"],
+    ]),
+    ("tool_resources", "tool_resources", "system-software-install", [
+        ["kontrol", "--resources"],
     ]),
     ("tool_control",  "tool_control_desc", "preferences-system",  [
-        ["kcontrols"],
+        ["kontrol"],
         ["xfce4-settings-manager"],
         ["gnome-control-center"],
         ["systemsettings"],
     ]),
 ]
+
+# Icono de línea propio (registro icons.py) por herramienta: todos
+# comparten el mismo trazo y se tiñen con el color de texto del tema, así
+# forman una única familia gráfica en lugar de mezclar iconos del sistema.
+TOOL_CARD_ICONS = {
+    "tool_update":   "tool-update.svg",
+    "tool_info":     "tool-info.svg",
+    "tool_store":    "tool-store.svg",
+    "tool_browser":  "tool-browser.svg",
+    "tool_resources": "tool-resources.svg",
+    "tool_control":  "tool-control.svg",
+}
 
 # Herramientas que deben ocultarse por completo en ciertos entornos, porque
 # no tiene sentido ofrecer un panel de control de escritorio (KDE/GNOME) en
@@ -144,12 +157,49 @@ def parse_data_kn_tools() -> list:
     return result
 
 
+def resources_need_attention():
+    """True/False según `kontrol --resources-status`, o None si Kontrol no responde."""
+    try:
+        out = subprocess.run(["kontrol", "--resources-status"], capture_output=True,
+                             text=True, timeout=120).stdout.strip().lower()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {"yes": True, "no": False}.get(out)
+
+
+def count_pending_updates():
+    """Número de actualizaciones pendientes del sistema, o None si no se
+    puede determinar (sin gestor de paquetes conocido o error).
+
+    XBPS: ``xbps-install -Mun`` hace una simulación con la caché local de
+    los repositorios (-M), sin red ni root. APT: ``apt list --upgradable``.
+    Pensado para ejecutarse fuera del hilo de la interfaz (ver
+    UpdatesCountWorker en widgets.py)."""
+    import subprocess
+    try:
+        if shutil.which("xbps-install"):
+            out = subprocess.run(["xbps-install", "-Mun"], capture_output=True,
+                                 text=True, timeout=30)
+            if out.returncode not in (0, 1):
+                return None
+            return sum(1 for ln in out.stdout.splitlines() if ln.strip())
+        if shutil.which("apt"):
+            out = subprocess.run(["apt", "list", "--upgradable"],
+                                 capture_output=True, text=True, timeout=30,
+                                 env={**os.environ, "LC_ALL": "C"})
+            return sum(1 for ln in out.stdout.splitlines()
+                       if "/" in ln and "upgradable" in ln)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def get_tools() -> list:
     """Devuelve la lista de herramientas activa, con TODOS sus candidatos
     (no un único comando ya resuelto), para que la tarjeta pueda mostrar un
     selector si hay más de una aplicación instalada. El panel de control
     (tool_control) se omite por completo en Sway, ya que ninguna de sus
-    alternativas (KControls, systemsettings, GNOME Control Center) tiene
+    alternativas (Kontrol, systemsettings, GNOME Control Center) tiene
     sentido ahí."""
     kn_tools = parse_data_kn_tools()
     source   = kn_tools if kn_tools else _DEFAULT_TOOLS
@@ -165,20 +215,18 @@ def get_tools() -> list:
 
 # Binarios que siempre deben ir primero en el selector cuando están
 # instalados, por ser las apps "nativas" recomendadas de CuerdOS/Void.
-_RECOMMENDED_BINARIES = {"yel-soft", "kcontrols"}
+_RECOMMENDED_BINARIES = {"yl-soft", "kontrol"}
 
 # Nombres amigables para mostrar en el selector de aplicaciones.
 _TOOL_DISPLAY_NAMES = {
-    "yel-soft":                "Yelena Software",
-    "kcontrols":               "K-Controls",
+    "yl-soft":                "YL-Soft",
+    "kontrol":               "Kontrol",
     "gnome-software":          "GNOME Software",
     "plasma-discover":         "Discover",
     "synaptic":                "Synaptic",
     "kinfocenter":             "KInfoCenter",
     "hardinfo":                "HardInfo",
-    "timeshift-gtk":           "Timeshift",
     "timeshift-launcher":      "Timeshift",
-    "timeshift":               "Timeshift",
     "systemsettings":          "Ajustes del sistema (KDE)",
     "gnome-control-center":    "Configuración (GNOME)",
     "xfce4-settings-manager":  "Ajustes (Xfce)",
@@ -188,13 +236,13 @@ _TOOL_DISPLAY_NAMES = {
 # tema fiable o cuyo icono de marca queremos priorizar sobre el genérico
 # del sistema.
 _TOOL_ICON_ASSETS = {
-    "yel-soft": "yel-store.svg",
+    "yl-soft": "yl-soft.svg",
 }
 
 
 def _binary_id(cmd: list) -> str:
     """Identificador \"real\" de un comando para mostrar nombre/icono: si el
-    comando va envuelto en pkexec (p. ej. ['pkexec', 'timeshift-gtk']), el
+    comando va envuelto en pkexec (p. ej. ['pkexec', 'algun-binario']), el
     binario relevante es el segundo elemento, no 'pkexec'."""
     if not cmd:
         return ""
@@ -230,13 +278,11 @@ def icon_for(binary: str) -> QIcon:
                              "system-software-install"),
         "kinfocenter":     ("kinfocenter", "system-info", "dialog-information"),
         "hardinfo":        ("hardinfo", "system-info", "dialog-information"),
-        "timeshift-gtk":        ("timeshift", "drive-harddisk-system"),
         "timeshift-launcher":   ("timeshift", "drive-harddisk-system"),
-        "timeshift":            ("timeshift", "drive-harddisk-system"),
         "systemsettings":            ("systemsettings", "preferences-system"),
         "gnome-control-center":      ("gnome-control-center", "preferences-system"),
         "xfce4-settings-manager":    ("xfce4-settings-manager", "preferences-system"),
-        "kcontrols":                 ("kcontrols", "preferences-system"),
+        "kontrol":                 ("kontrol", "preferences-system"),
     }
     for fallback_name in _FALLBACK_NAMES.get(binary, ()):
         fallback_icon = get_system_icon(fallback_name)
@@ -249,7 +295,7 @@ def icon_for(binary: str) -> QIcon:
 def get_available_commands(candidates: list) -> list:
     """Filtra los candidatos y devuelve solo los que están realmente
     instalados (comprobado en el momento, no al construir la ventana).
-    Los binarios recomendados (yel-soft, kcontrols) van siempre primero si
+    Los binarios recomendados (yl-soft, kontrol) van siempre primero si
     están disponibles; el resto conserva su orden original.
 
     Si ningún binario de la lista está instalado, se prioriza igualmente
@@ -294,7 +340,14 @@ def get_system_icon(icon_name: str) -> QIcon:
 
 
 def find_asset(filename: str) -> str:
-    """Busca un asset por nombre, también dentro de sus subcarpetas."""
+    """Busca un asset por nombre, también dentro de sus subcarpetas.
+
+    Los iconos simbólicos internos (icons.py) no son archivos: se devuelven
+    como referencia ``"icon:<clave>"``, que render_svg_pixmap/tinted_icon
+    entienden igual que una ruta."""
+    ref = icon_ref(filename)
+    if ref:
+        return ref
     candidates = [
         os.path.join(ASSETS_DIR, filename),
         os.path.join(BASE_DIR, filename),
@@ -311,41 +364,16 @@ def find_asset(filename: str) -> str:
     return ""
 
 
-# Imágenes de Inicio: cada archivo representa una pareja de personajes.
-# Se priorizan los nombres nuevos; los anteriores se mantienen como fallback
-# para instalaciones que aún no hayan recibido el conjunto actualizado.
-# Las imágenes `fmt*.webp` son ilustraciones del tour y nunca entran aquí.
-_CHARACTER_PAIRS = [
-    "nissa_monika.webp",
-    "sun_alex.webp",
-    "yelena_vera.webp",
-    "yur_suri.webp",
-]
-_CHARACTER_PAIRS_LEGACY = [
-    "yelena-and-suri.webp",
-    "vera-and-yur.webp",
-    "dana-and-jacky.webp",
-    "sun-and-alex.webp",
-]
-_CHARACTER_FALLBACK = ["suri.webp", "vera.webp", "yur.webp"]
+# Ilustración de Inicio: una sola imagen (1024x1695, fondo transparente) con
+# las dos protagonistas. La página de Inicio la muestra de cuerpo entero en
+# modo panorámico y recortada en Y (plano medio largo) en modo compacto.
+# El resto de personajes (parejas anteriores) quedaron descartados.
+HOME_ARTWORK_FILE = "yel_vera.webp"
 
 
-def list_character_images() -> list[str]:
-    """Devuelve las parejas de personajes para el carrusel central de Inicio.
-    Prioriza los nombres nuevos; usa el conjunto anterior y, en último caso,
-    personajes individuales. Las ilustraciones del tour quedan separadas."""
-    if not os.path.isdir(ASSETS_DIR):
-        return []
-    pairs = [path for filename in _CHARACTER_PAIRS
-             if (path := find_asset(filename))]
-    if pairs:
-        return pairs
-    legacy_pairs = [path for filename in _CHARACTER_PAIRS_LEGACY
-                    if (path := find_asset(filename))]
-    if legacy_pairs:
-        return legacy_pairs
-    return [path for filename in _CHARACTER_FALLBACK
-            if (path := find_asset(filename))]
+def home_artwork_path() -> str:
+    """Ruta de la ilustración de Inicio, o "" si no se encuentra."""
+    return find_asset(HOME_ARTWORK_FILE)
 
 
 def open_url(url: str):
@@ -400,15 +428,32 @@ def _find_system_autostart_file():
     return None
 
 
+def _autostart_exec() -> str:
+    """
+    Comando Exec adaptable a cualquier sistema: usa el lanzador `k-hello`
+    si está en el PATH (instalación de sistema o paquete); si no, cae al
+    main.py actual con el intérprete en uso (ejecución desde el código).
+    """
+    launcher = shutil.which(APP_ID)
+    if launcher:
+        return APP_ID
+    main_py = os.path.join(os.path.dirname(BASE_DIR), "main.py")
+    return f'"{sys.executable}" "{main_py}"'
+
+
 def _autostart_desktop_content(enabled: bool) -> str:
     return f"""[Desktop Entry]
 Type=Application
 Name={APP_NAME}
-Exec=k-hello
-Icon=k-hello
+Exec={_autostart_exec()}
+Icon={APP_ID}
 Comment=CuerdOS Welcome App
 Categories=System;
+Terminal=false
+StartupNotify=false
 X-GNOME-Autostart-enabled={"true" if enabled else "false"}
+X-KDE-autostart-after=panel
+X-MATE-Autostart-enabled={"true" if enabled else "false"}
 Hidden={"false" if enabled else "true"}
 """
 
@@ -536,26 +581,17 @@ def detect_live_mode() -> tuple[bool, list[str] | None]:
     return False, None
 
 
-def apply_font(widget, size_px: int, bold: bool = False, italic: bool = False):
-    """Aplica tamaño, negrita e itálica a un widget sin usar QSS."""
-    f = widget.font()
-    f.setPixelSize(size_px)
-    f.setBold(bold)
-    f.setItalic(italic)
-    widget.setFont(f)
+def apply_font(widget, scale: float, bold: bool = False, italic: bool = False):
+    """Escala la fuente del sistema (en puntos) sobre un widget, sin QSS."""
+    from theme import scaled_font
+    widget.setFont(scaled_font(QApplication.font(), scale, bold, italic))
 
 
 def dim_widget(widget):
-    """Hace que el texto del widget use el color de texto atenuado del sistema."""
-    pal = widget.palette()
-    pal.setColor(QPalette.ColorRole.WindowText,
-                 QApplication.palette().placeholderText().color())
-    widget.setPalette(pal)
+    """Texto atenuado: rol PlaceholderText de la paleta del widget."""
+    widget.setForegroundRole(QPalette.ColorRole.PlaceholderText)
 
 
 def highlight_widget(widget):
-    """Hace que el texto del widget use el color highlight del sistema."""
-    pal = widget.palette()
-    pal.setColor(QPalette.ColorRole.WindowText,
-                 QApplication.palette().highlight().color())
-    widget.setPalette(pal)
+    """Texto con el color de énfasis (Highlight) de la paleta del widget."""
+    widget.setForegroundRole(QPalette.ColorRole.Highlight)

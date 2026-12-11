@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt, QElapsedTimer, QTimer, QRectF
-from PySide6.QtGui import QPixmap, QColor, QPalette, QPainter
+from PySide6.QtCore import Qt, QElapsedTimer, QTimer, QRectF, QPointF
+from PySide6.QtGui import QPixmap, QColor, QPalette, QPainter, QLinearGradient, QRadialGradient
 from PySide6.QtWidgets import (
     QDialog, QApplication, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QSizePolicy, QWidget,
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from translations import T, set_language, get_language_pref, AVAILABLE_LANGUAGES
 from core import find_asset, launch_app
 from widgets import make_card, set_card_text
-from theme import BRAND_GREEN, INSTALL_ACCENT
+from theme import BRAND_GREEN, BRAND_HEADER_FG, INSTALL_ACCENT, scaled_font
 
 
 class LiveLogoIntro(QWidget):
@@ -76,6 +76,52 @@ class LiveLogoIntro(QWidget):
         painter.drawPixmap(target, self._pixmap, QRectF(self._pixmap.rect()))
 
 
+class FadingHeader(QWidget):
+    """Cabecera sin corte brusco: el tono animado de marca se desvanece en
+    degradado hacia el color de fondo de la ventana, con un resplandor suave
+    tras el logo, de modo que el banner "respira" en vez de estar encerrado
+    en una caja."""
+
+    def __init__(self, tint: QColor, parent=None):
+        super().__init__(parent)
+        self._tint = QColor(tint)
+
+    def set_tint(self, color: QColor):
+        self._tint = QColor(color)
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        bg = self.palette().color(QPalette.ColorRole.Window)
+        w, h = self.width(), self.height()
+
+        # El tono se desvanece solo variando su opacidad (nunca mezclándose
+        # con el fondo), con varias paradas que suavizan la curva: así no
+        # queda ninguna línea visible donde termina la cabecera.
+        p.fillRect(self.rect(), bg)
+        grad = QLinearGradient(0, 0, 0, h)
+        for pos, alpha in ((0.0, 255), (0.25, 235), (0.5, 175), (0.72, 95),
+                           (0.88, 32), (1.0, 0)):
+            c = QColor(self._tint); c.setAlpha(alpha)
+            grad.setColorAt(pos, c)
+        p.fillRect(self.rect(), grad)
+
+        # Resplandor: elipse contenida dentro de la cabecera que llega a
+        # opacidad 0 antes de tocar cualquier borde (sin cortes).
+        rg = QRadialGradient(0.0, 0.0, 1.0)
+        for pos, a in ((0.0, 30), (0.5, 14), (0.8, 4), (1.0, 0)):
+            c = QColor(255, 255, 255); c.setAlpha(a); rg.setColorAt(pos, c)
+        p.save()
+        p.translate(w / 2.0, h * 0.48)
+        p.scale(w * 0.45, h * 0.46)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(rg)
+        p.drawEllipse(QPointF(0, 0), 1.0, 1.0)
+        p.restore()
+        p.end()
+
+
 class LiveModeWindow(QDialog):
     """Diálogo compacto de modo live: selector de idioma + dos botones de acción."""
 
@@ -96,7 +142,7 @@ class LiveModeWindow(QDialog):
             | Qt.WindowType.WindowMinimizeButtonHint
             | Qt.WindowType.MSWindowsFixedSizeDialogHint
         )
-        self.setFixedSize(710, 545)
+        self.setFixedSize(710, 520)
         self._build_ui()
 
     def _build_ui(self):
@@ -108,13 +154,11 @@ class LiveModeWindow(QDialog):
 
         # Cabecera animada: el banner flota centrado; el selector vive junto
         # a la pregunta Live, debajo.
-        header = QWidget()
+        header = FadingHeader(QColor(BRAND_GREEN))
         header.setObjectName("liveHeader")
-        header.setAutoFillBackground(True)
-        _pal = header.palette()
-        _pal.setColor(QPalette.ColorRole.Window, QColor(BRAND_GREEN))
         # Mantener legible el banner sobre todos los tonos oscuros del ciclo.
-        _header_fg = QColor("#EAF6EF")
+        _pal = header.palette()
+        _header_fg = QColor(BRAND_HEADER_FG)
         for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
                      QPalette.ColorRole.ButtonText):
             _pal.setColor(role, _header_fg)
@@ -122,8 +166,20 @@ class LiveModeWindow(QDialog):
         header.setMinimumHeight(158)
 
         h_lay = QVBoxLayout(header)
-        h_lay.setContentsMargins(20, 12, 20, 16)
-        h_lay.setSpacing(4)
+        h_lay.setContentsMargins(16, 10, 16, 6)
+        h_lay.setSpacing(0)
+
+        # Barra superior minimalista: idioma a la izquierda, ayuda a la derecha.
+        self._lang_combo = QComboBox()
+        self._lang_combo.setMinimumWidth(130)
+        for code, name in AVAILABLE_LANGUAGES.items():
+            self._lang_combo.addItem(name, code)
+        self._lang_combo.currentIndexChanged.connect(self._on_lang_changed)
+        top_bar = QHBoxLayout()
+        top_bar.setContentsMargins(0, 0, 0, 0)
+        top_bar.addWidget(self._lang_combo, 0, Qt.AlignmentFlag.AlignVCenter)
+        top_bar.addStretch(1)
+        h_lay.addLayout(top_bar)
 
         self._banner_lbl = LiveLogoIntro(QPixmap())
         banner_path = find_asset("cuerdos-banner.webp")
@@ -134,33 +190,21 @@ class LiveModeWindow(QDialog):
         root.addWidget(header)
         self._header = header
 
-        self._lang_combo = QComboBox()
-        self._lang_combo.setMinimumWidth(130)
-        self._lang_combo.setPalette(QApplication.palette())
-        self._lang_combo.view().setPalette(QApplication.palette())
-        for code, name in AVAILABLE_LANGUAGES.items():
-            self._lang_combo.addItem(name, code)
-        self._lang_combo.currentIndexChanged.connect(self._on_lang_changed)
-
         self._subtitle_lbl = QLabel()
         self._subtitle_lbl.setWordWrap(True)
-        self._subtitle_lbl.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-        _fs = self._subtitle_lbl.font(); _fs.setPixelSize(13)
-        self._subtitle_lbl.setFont(_fs)
+        self._subtitle_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._subtitle_lbl.setFont(scaled_font(self._subtitle_lbl.font(), 1.15))
 
+        # Pregunta centrada, justo encima de las acciones.
         question_row = QHBoxLayout()
-        question_row.setContentsMargins(28, 16, 28, 0)
-        question_row.setSpacing(16)
-        question_row.addWidget(self._lang_combo, 0, Qt.AlignmentFlag.AlignVCenter)
+        question_row.setContentsMargins(28, 4, 28, 0)
         question_row.addWidget(self._subtitle_lbl, 1)
         root.addLayout(question_row)
 
         cards_widget = QWidget()
         cards_lay = QHBoxLayout(cards_widget)
-        cards_lay.setContentsMargins(28, 24, 28, 28)
-        cards_lay.setSpacing(20)
+        cards_lay.setContentsMargins(40, 18, 40, 36)
+        cards_lay.setSpacing(24)
 
         # El botón de instalar usa un color de acento propio (distinto del
         # resto de la GUI, que sigue el tema nativo) para diferenciarlo
@@ -168,36 +212,15 @@ class LiveModeWindow(QDialog):
         self._install_btn = make_card(
             find_asset("install.svg"), "system-software-install", "", "",
             self._on_install, enabled=self.installer_cmd is not None,
-            min_size=(220, 180), icon_size=56, tint=True,
+            min_size=(220, 142), icon_size=48, tint=True,
             tint_color=QColor(INSTALL_ACCENT["text"]),
+            accent=True,
         )
-        self._install_btn.setObjectName("installCard")
-        self._install_btn.setStyleSheet(f"""
-            QPushButton#installCard {{
-                background-color: {INSTALL_ACCENT['base']};
-                border: 1px solid {INSTALL_ACCENT['border']};
-                border-radius: 12px;
-            }}
-            QPushButton#installCard:hover {{
-                background-color: {INSTALL_ACCENT['hover']};
-            }}
-            QPushButton#installCard:pressed {{
-                background-color: {INSTALL_ACCENT['pressed']};
-            }}
-            QPushButton#installCard:disabled {{
-                background-color: {INSTALL_ACCENT['disabled']};
-                border-color: #23392F;
-            }}
-            QPushButton#installCard QLabel {{
-                color: {INSTALL_ACCENT['text']};
-                background: transparent;
-            }}
-        """)
         cards_lay.addWidget(self._install_btn)
 
         self._try_btn = make_card(
             find_asset("live-try.svg"), "media-playback-start", "", "", self._on_try, enabled=True,
-            min_size=(220, 180), icon_size=56, tint=True,
+            min_size=(220, 142), icon_size=48, tint=True, ghost=True,
         )
         cards_lay.addWidget(self._try_btn)
 
@@ -232,9 +255,7 @@ class LiveModeWindow(QDialog):
             round(start.green() + (end.green() - start.green()) * amount),
             round(start.blue() + (end.blue() - start.blue()) * amount),
         )
-        palette = self._header.palette()
-        palette.setColor(QPalette.ColorRole.Window, color)
-        self._header.setPalette(palette)
+        self._header.set_tint(color)
 
     def _refresh_texts(self):
         self.setWindowTitle(T("live_title"))
@@ -249,6 +270,20 @@ class LiveModeWindow(QDialog):
         install_label = self.install_label or T("live_install_label")
         set_card_text(self._install_btn, install_label, T("live_install_desc"))
         set_card_text(self._try_btn, T("live_try_label"), T("live_try_desc"))
+        self._align_card_descriptions()
+
+    def _align_card_descriptions(self):
+        """Iguala la altura de los subtítulos de ambas tarjetas: aunque un
+        idioma haga que uno ocupe dos líneas, iconos y títulos quedan
+        alineados horizontalmente."""
+        descs = [lbl for b in (self._install_btn, self._try_btn)
+                 for lbl in b.findChildren(QLabel) if lbl.objectName() == "cardDesc"]
+        for lbl in descs:
+            lbl.setMinimumHeight(0)
+        tallest = max((lbl.heightForWidth(max(200, lbl.width())) if lbl.hasHeightForWidth()
+                       else lbl.sizeHint().height()) for lbl in descs) if descs else 0
+        for lbl in descs:
+            lbl.setMinimumHeight(tallest)
 
     def _on_lang_changed(self):
         code = self._lang_combo.currentData()
