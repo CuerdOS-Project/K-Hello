@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
 from translations import T, set_language, get_language_pref, AVAILABLE_LANGUAGES
 from core import find_asset, launch_app
 from widgets import make_card, set_card_text
-from theme import BRAND_GREEN, BRAND_HEADER_FG, INSTALL_ACCENT, scaled_font
+from juice import juice
+from theme import BRAND_GREEN, BRAND_HEADER_FG, INSTALL_ACCENT, scaled_font, fit_to_screen
 
 
 class LiveLogoIntro(QWidget):
@@ -142,7 +143,7 @@ class LiveModeWindow(QDialog):
             | Qt.WindowType.WindowMinimizeButtonHint
             | Qt.WindowType.MSWindowsFixedSizeDialogHint
         )
-        self.setFixedSize(710, 520)
+        self.setFixedSize(*fit_to_screen(710, 520))
         self._build_ui()
 
     def _build_ui(self):
@@ -225,6 +226,8 @@ class LiveModeWindow(QDialog):
         cards_lay.addWidget(self._try_btn)
 
         root.addWidget(cards_widget)
+        juice(self._install_btn, "juice_install", INSTALL_ACCENT["hover"])
+        juice(self._try_btn, "juice_try")
         self._refresh_texts()
         self._start_intro_animation()
 

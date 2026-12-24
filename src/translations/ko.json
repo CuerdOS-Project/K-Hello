@@ -196,5 +196,8 @@
   "social_grp_dev": "개발과 코드",
   "social_grp_broadcast": "공지와 홍보",
   "intro_hello": "안녕하세요",
-  "intro_skip": "클릭하여 계속"
+  "intro_skip": "클릭하여 계속",
+  "juice_install": "설치!",
+  "juice_try": "체험!",
+  "juice_words": "리눅스!|베라!|옐레나!|그누!|보이드!|CuerdOS!"
 }

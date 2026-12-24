@@ -22,7 +22,7 @@ from translations import T, set_language, get_language, get_language_pref, is_au
 # =============================================================================
 
 APP_ID      = "k-hello"
-APP_VERSION = "3.1"
+APP_VERSION = "3.2"
 APP_NAME    = "K-Hello"
 APP_AUTHOR  = "CuerdOS"
 APP_WEBSITE   = "https://cuerdos.es/"

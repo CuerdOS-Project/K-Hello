@@ -17,15 +17,16 @@ from PySide6.QtGui import (QPen, QFont, QFontMetrics, QPalette, QPixmap, QPainte
                            QRadialGradient)
 from PySide6.QtWidgets import (
     QDialog, QApplication, QGridLayout, QHBoxLayout, QVBoxLayout, QLabel,
-    QPushButton, QWidget, QSizePolicy, QGraphicsOpacityEffect,
+    QPushButton, QWidget, QSizePolicy, QGraphicsOpacityEffect, QLayout,
 )
 
 from translations import T
 from core import (APP_NAME, find_asset, mark_first_run_done,
                   autostart_is_enabled, autostart_enable)
 from widgets import SquareImageLabel, CircleIconButton, GhostButton, PrimaryButton
-from theme import scaled_font
+from theme import scaled_font, fit_to_screen, ui_scale
 from hello_intro import HelloIntro
+from juice import juice
 import math
 from PySide6.QtCore import QRectF, QElapsedTimer, QSize
 
@@ -140,6 +141,7 @@ class _VisualHost(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._min_h = 299
+        self.k = 1.0
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
 
     def set_min_h(self, h: int):
@@ -148,10 +150,10 @@ class _VisualHost(QWidget):
             self.updateGeometry()
 
     def sizeHint(self):
-        return QSize(520, VISUAL_H)
+        return QSize(round(520 * self.k), round(VISUAL_H * self.k))
 
     def minimumSizeHint(self):
-        return QSize(520, self._min_h)
+        return QSize(round(520 * self.k), round(self._min_h * self.k))
 
 
 class VeraLabel(QWidget):
@@ -163,6 +165,7 @@ class VeraLabel(QWidget):
         self._src = pixmap
         self._cache_key = None
         self._cache = None
+        self.k = 1.0
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
     def pixmap(self):
@@ -172,7 +175,7 @@ class VeraLabel(QWidget):
         """Dónde dibuja a Vera, en coordenadas del propio widget."""
         w, h = self.width(), self.height()
         ratio = self._src.width() / self._src.height()
-        th = min(h - 2, VISUAL_H - 6)
+        th = min(h - 2, (VISUAL_H - 6) * self.k)
         tw = th * ratio
         if tw > w:
             tw, th = w, w / ratio
@@ -184,7 +187,7 @@ class VeraLabel(QWidget):
         dpr = self.devicePixelRatioF()
         w, h = self.width(), self.height()
         ratio = self._src.width() / self._src.height()
-        th = min(h - 2, VISUAL_H - 6)
+        th = min(h - 2, (VISUAL_H - 6) * self.k)
         tw = th * ratio
         if tw > w:
             tw, th = w, w / ratio
@@ -230,11 +233,25 @@ class FlyingVera(QWidget):
         self.update()
 
     def play(self, old_pm, new_pm, start, end):
-        self._old, self._new, self._start, self._end = old_pm, new_pm, start, end
+        self._old, self._start, self._end = old_pm, start, end
+        self._new = self._prescale(new_pm, end[2])
         self._anim.stop()
         self._t = 0.0
         self.update()
         self._anim.start()
+
+    def _prescale(self, pm, height):
+        dpr = self.devicePixelRatioF()
+        if pm.isNull() or height * dpr >= pm.height():
+            return pm
+        return pm.scaledToHeight(round(height * dpr),
+                                 Qt.TransformationMode.SmoothTransformation)
+
+    def place(self, new_pm, end):
+        """Recoloca sin animar (la ventana cambió de tamaño)."""
+        self._anim.stop()
+        self._new, self._end, self._t = self._prescale(new_pm, end[2]), end, 1.0
+        self.update()
 
     def stop(self):
         self._anim.stop()
@@ -261,6 +278,14 @@ class FlyingVera(QWidget):
         p.end()
 
 
+def _scale_pill(btn, s: float, k: float):
+    """Botón «píldora»: fuente, alto, radio y ancho mínimo."""
+    btn.setFont(scaled_font(QApplication.font(), 1.1 * s, bold=True))
+    btn.setFixedHeight(round(44 * k))
+    btn._radius = 22.0 * k
+    btn.setMinimumWidth(btn.fontMetrics().horizontalAdvance(btn.text()) + round(64 * k))
+
+
 class FinalPage(QWidget):
     """Layout de la última diapositiva: texto y controles a la izquierda; la
     columna derecha queda libre para Vera (la dibuja FlyingVera encima)."""
@@ -269,6 +294,7 @@ class FinalPage(QWidget):
         super().__init__(parent)
         self.setAutoFillBackground(True)
         self._group = None
+        self._font_scale = 1.0
         self._left = QWidget(self)
 
         col = QVBoxLayout(self._left)
@@ -288,14 +314,14 @@ class FinalPage(QWidget):
         col.addWidget(self.subtitle)
         col.addStretch(1)
 
-        self.back_btn = CircleIconButton(direction="left", diameter=48)
+        self.back_btn = CircleIconButton(direction="left", diameter=round(48 * ui_scale()))
         self.back_btn.setAccessibleName(T("first_back"))
         self.back_btn.setToolTip(T("first_back"))
         self.back_btn.clicked.connect(on_back)
         self.finish_btn = PrimaryButton(T("first_get_started"))
         self.finish_btn._radius = 22.0
         self.finish_btn.setFont(scaled_font(QApplication.font(), 1.1, bold=True))
-        self.finish_btn.setFixedHeight(44)
+        self.finish_btn.setFixedHeight(round(44 * ui_scale()))
         self.finish_btn.setMinimumWidth(
             self.finish_btn.fontMetrics().horizontalAdvance(T("first_get_started")) + 64)
         self.finish_btn.clicked.connect(on_finish)
@@ -315,6 +341,8 @@ class FinalPage(QWidget):
         controls.addStretch(1)
         controls.addWidget(self.finish_btn)
         col.addLayout(controls)
+        juice(self.back_btn, "juice_words")
+        juice(self.finish_btn, "juice_words")
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -322,20 +350,26 @@ class FinalPage(QWidget):
         self._right_gap = QWidget(self)
         root.addWidget(self._right_gap)
 
-    def set_geometry_for(self, w: int, h: int):
+    def set_geometry_for(self, w: int, h: int, stage_x: int, stage_w: int):
         self.setGeometry(0, 0, w, h)
-        gap = int(w * 0.50)
-        self._right_gap.setFixedWidth(gap)
-        self.layout().setContentsMargins(max(32, int(w * 0.057)), int(h * 0.15),
-                                         0, 28)
+        self._right_gap.setFixedWidth(w - stage_x - int(stage_w * 0.50))
+        self.layout().setContentsMargins(
+            stage_x + int(stage_w * 0.057), int(h * 0.15), 0, int(h * 0.043))
+
+    def set_scale(self, s: float, k: float):
+        self._font_scale = s
+        self.title.setFont(scaled_font(QApplication.font(), 2.0 * s, bold=True))
+        self.subtitle.setFont(scaled_font(QApplication.font(), 1.15 * s))
+        self.back_btn.set_diameter(round(48 * k))
+        _scale_pill(self.finish_btn, s, k)
 
     def set_slide(self, current: int):
         for i, d in enumerate(self.dots):
             if i == current:
-                d.setFont(scaled_font(QApplication.font(), 1.5))
+                d.setFont(scaled_font(QApplication.font(), 1.5 * self._font_scale))
                 d.setForegroundRole(QPalette.ColorRole.Highlight)
             else:
-                d.setFont(scaled_font(QApplication.font(), 0.9))
+                d.setFont(scaled_font(QApplication.font(), 0.9 * self._font_scale))
                 d.setForegroundRole(QPalette.ColorRole.PlaceholderText)
 
     def stop(self):
@@ -413,22 +447,24 @@ class FirstUseWindow(QDialog):
         self.setWindowTitle(APP_NAME)
         # Tamaño de diseño 900x650; si la pantalla es más pequeña, se ajusta
         # (la ilustración de Vera se adapta al alto disponible).
-        scr = QApplication.primaryScreen()
-        avail = scr.availableGeometry() if scr else None
-        w = min(900, avail.width() - 20) if avail else 900
-        h = min(650, avail.height() - 40) if avail else 650
-        self.setFixedSize(max(640, w), max(520, h))
+        self._scale = 0.0
         self.setWindowFlags(
-            Qt.WindowType.Dialog
+            Qt.WindowType.Window
             | Qt.WindowType.WindowCloseButtonHint
-            | Qt.WindowType.MSWindowsFixedSizeDialogHint
+            | Qt.WindowType.WindowMinMaxButtonsHint
         )
+        self._design = fit_to_screen(900, 650)
+        self.setMinimumSize(*self._design)
+        self.resize(*self._design)
 
         self._setup_ui()
 
     # ------------------------------------------------------------------
     def _setup_ui(self):
-        root = QVBoxLayout(self)
+        # Todo el recorrido vive en un bloque que se escala y se centra.
+        self._stage = QWidget(self)
+        root = self._root = QVBoxLayout(self._stage)
+        root.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         root.setContentsMargins(28, 20, 28, 28)
         root.setSpacing(0)
 
@@ -462,11 +498,14 @@ class FirstUseWindow(QDialog):
         banner_path = find_asset("cuerdos-banner.webp")
         self._banner_pixmap = QPixmap(banner_path) if banner_path else QPixmap()
         if not self._banner_pixmap.isNull():
-            self._banner_lbl.setPixmap(self._banner_pixmap.scaled(
-                500, 190,
+            dpr = self.devicePixelRatioF()
+            banner = self._banner_pixmap.scaled(
+                round(500 * dpr), round(190 * dpr),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
-            ))
+            )
+            banner.setDevicePixelRatio(dpr)
+            self._banner_lbl.setPixmap(banner)
             self._banner_lbl.setAccessibleName("CuerdOS")
 
         # 299 px mantiene el tamaño original de las ilustraciones del tour.
@@ -527,6 +566,7 @@ class FirstUseWindow(QDialog):
         self._subtitle_effect = self._make_fade_effect(self._subtitle_lbl)
 
         root.addSpacing(18)
+        self._dots_gap = root.itemAt(root.count() - 1).spacerItem()
 
         # Puntos indicadores de progreso.
         dots_row = QHBoxLayout()
@@ -538,19 +578,19 @@ class FirstUseWindow(QDialog):
             dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._dots.append(dot)
             dots_row.addWidget(dot)
-        self._back_btn = CircleIconButton(direction="left", diameter=48)
+        self._back_btn = CircleIconButton(direction="left", diameter=round(48 * ui_scale()))
         self._back_btn.setAccessibleName(T("first_back"))
         self._back_btn.setToolTip(T("first_back"))
         self._back_btn.clicked.connect(self._on_back)
 
-        self._next_btn = CircleIconButton(direction="right", diameter=48)
+        self._next_btn = CircleIconButton(direction="right", diameter=round(48 * ui_scale()))
         self._next_btn.clicked.connect(self._on_continue)
 
         # Última diapositiva: píldora con texto explícito en vez de flecha.
         self._finish_btn = PrimaryButton(T("first_get_started"))
         self._finish_btn._radius = 22.0
         self._finish_btn.setFont(scaled_font(QApplication.font(), 1.1, bold=True))
-        self._finish_btn.setFixedHeight(44)
+        self._finish_btn.setFixedHeight(round(44 * ui_scale()))
         self._finish_btn.setMinimumWidth(
             self._finish_btn.fontMetrics().horizontalAdvance(T("first_get_started")) + 64)
         self._finish_btn.clicked.connect(self._finish_tour)
@@ -560,10 +600,10 @@ class FirstUseWindow(QDialog):
         # queda como nombre accesible). Las dos ranuras laterales miden lo
         # mismo, así los puntos quedan centrados exactamente en la ventana.
         slot_w = max(150, self._finish_btn.minimumWidth() + 8)
-        left_slot = QWidget(); left_slot.setFixedWidth(slot_w)
+        left_slot = self._left_slot = QWidget(); left_slot.setFixedWidth(slot_w)
         ll = QHBoxLayout(left_slot); ll.setContentsMargins(0, 0, 0, 0)
         ll.addWidget(self._back_btn); ll.addStretch(1)
-        right_slot = QWidget(); right_slot.setFixedWidth(slot_w)
+        right_slot = self._right_slot = QWidget(); right_slot.setFixedWidth(slot_w)
         rl = QHBoxLayout(right_slot); rl.setContentsMargins(0, 0, 0, 0)
         rl.addStretch(1); rl.addWidget(self._next_btn); rl.addWidget(self._finish_btn)
 
@@ -578,11 +618,12 @@ class FirstUseWindow(QDialog):
         footer.addStretch(1)
         footer.addWidget(right_slot)
         root.addLayout(footer)
+        for btn in (self._skip_btn, self._back_btn, self._next_btn, self._finish_btn):
+            juice(btn, "juice_words")
 
         # Última diapositiva: layout propio (texto + controles a la izquierda,
         # Vera grande a la derecha). Son capas hijas de la ventana, no del layout.
         self._final = FinalPage(len(self._SLIDES), self._on_back, self._finish_tour, self)
-        self._final.set_geometry_for(self.width(), self.height())
         self._final.hide()
         self._fly = FlyingVera(self)
         self._fly.setGeometry(0, 0, self.width(), self.height())
@@ -592,6 +633,8 @@ class FirstUseWindow(QDialog):
 
         self._base_pos = {}
         self._slide_dir = 0
+        self._transition_group = None
+        self._apply_scale()
         self._refresh_slide()
 
         # Intro "Hola" en todos los idiomas: cubre el tour y se disuelve al
@@ -618,6 +661,92 @@ class FirstUseWindow(QDialog):
         effect.setOpacity(1.0)
         widget.setGraphicsEffect(effect)
         return effect
+
+    # ------------------------------------------------------------------
+    # Escalado
+    # ------------------------------------------------------------------
+    def _apply_scale(self):
+        """Ajusta todo el recorrido al tamaño actual de la ventana."""
+        W, H = self.width(), self.height()
+        base_w, base_h = self._design
+        s = round(max(1.0, min(W / base_w, H / base_h)), 3)
+        sw = min(W, round(base_w * s))
+        self._stage.setGeometry((W - sw) // 2, 0, sw, H)
+        if s != self._scale:
+            self._scale = s
+            self._scale_widgets(s, s * ui_scale())
+
+        if self._transition_group:
+            self._transition_group.stop()
+            for effect in (self._image_effect, self._title_effect, self._subtitle_effect):
+                effect.setOpacity(1.0)
+        self._root.invalidate()
+        self._root.activate()
+        self._store_base_positions()
+
+        self._final.set_geometry_for(W, H, self._stage.x(), sw)
+        self._fly.setGeometry(0, 0, W, H)
+        if not self._final.isHidden():
+            self._final.set_slide(self._current_slide)
+            if not self._card_pixmap.isNull():
+                self._fly.place(self._card_pixmap, self._vera_target())
+
+    def _scale_widgets(self, s: float, k: float):
+        """``s`` escala las fuentes (en puntos); ``k`` las medidas en píxeles."""
+        def px(v):
+            return round(v * k)
+
+        app_font = QApplication.font()
+        self._root.setContentsMargins(px(28), px(20), px(28), px(28))
+        self._skip_btn.setFont(scaled_font(app_font, s))
+        self._skip_btn._radius = 16.0 * k
+        self._skip_btn.setFixedSize(
+            self._skip_btn.fontMetrics().horizontalAdvance(self._skip_btn.text()) + px(40),
+            px(32))
+
+        self._visual_host.k = self._vera_lbl.k = k
+        self._visual_host.updateGeometry()
+        self._banner_lbl.setFixedSize(px(520), px(299))
+        if not self._banner_pixmap.isNull():
+            dpr = self.devicePixelRatioF()
+            banner = self._banner_pixmap.scaled(
+                round(px(500) * dpr), round(px(190) * dpr),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            banner.setDevicePixelRatio(dpr)
+            self._banner_lbl.setPixmap(banner)
+        self._image_lbl.set_side(px(299), px(24))
+        self._orbit.setFixedSize(px(520), px(299))
+
+        for label, scale, bold in ((self._title_lbl, 1.65, True),
+                                   (self._subtitle_lbl, 1.1, False)):
+            font = scaled_font(app_font, scale * s, bold=bold)
+            label.setFont(font)
+            label.setMinimumHeight(QFontMetrics(font).lineSpacing() * 2 + px(4))
+
+        self._dots_gap.changeSize(0, px(18))
+        for i, dot in enumerate(self._dots):
+            size = 1.5 if i == self._current_slide else 0.9
+            dot.setFont(scaled_font(app_font, size * s))
+        for btn in (self._back_btn, self._next_btn):
+            btn.set_diameter(px(48))
+        _scale_pill(self._finish_btn, s, k)
+        slot_w = max(px(150), self._finish_btn.minimumWidth() + px(8))
+        self._left_slot.setFixedWidth(slot_w)
+        self._right_slot.setFixedWidth(slot_w)
+        self._final.set_scale(s, k)
+
+    def _vera_target(self):
+        """(centro x, arriba, alto) de Vera en la última diapositiva."""
+        stage = self._stage.geometry()
+        fw = stage.width() * 0.42
+        fh = fw * self._card_pixmap.height() / self._card_pixmap.width()
+        cx = stage.x() + stage.width() * (1 - 0.057) - fw / 2.0
+        return (cx, self.height() * 0.15, fh)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_scale()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -705,10 +834,10 @@ class FirstUseWindow(QDialog):
 
         for i, dot in enumerate(self._dots):
             if i == self._current_slide:
-                dot.setFont(scaled_font(QApplication.font(), 1.5))
+                dot.setFont(scaled_font(QApplication.font(), 1.5 * self._scale))
                 dot.setForegroundRole(QPalette.ColorRole.Highlight)
             else:
-                dot.setFont(scaled_font(QApplication.font(), 0.9))
+                dot.setFont(scaled_font(QApplication.font(), 0.9 * self._scale))
                 dot.setForegroundRole(QPalette.ColorRole.PlaceholderText)
 
         self._dots_host.setAccessibleName(T("tour_step").format(
@@ -742,10 +871,7 @@ class FirstUseWindow(QDialog):
         fr = self._vera_lbl.figure_rect()
         start = (o.x() + fr.center().x(), o.y() + fr.top(), fr.height())
         # Destino: columna derecha, grande, recortada por el borde inferior.
-        fw = W * 0.42
-        fh = fw * self._card_pixmap.height() / self._card_pixmap.width()
-        end = (W - W * 0.057 - fw / 2.0, H * 0.15, fh)
-        self._final.set_geometry_for(W, H)
+        end = self._vera_target()
         self._final.set_slide(self._current_slide)
         self._final.title.setText(T("tour_s4_title"))
         self._final.subtitle.setText(T("tour_s4_subtitle"))
