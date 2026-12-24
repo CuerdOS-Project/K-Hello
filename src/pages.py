@@ -15,9 +15,11 @@ from __future__ import annotations
 import getpass
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QSize, QPointF, QVariantAnimation, QEasingCurve
+from shiboken6 import isValid
+from PySide6.QtCore import Qt, QSize, QPointF
 from PySide6.QtGui import QFont, QIcon, QPixmap, QPalette, QColor, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
+    QLayout,
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton,
     QScrollArea, QFrame, QSizePolicy, QApplication, QStyle,
 )
@@ -28,9 +30,11 @@ from core import (
     apply_font, dim_widget, highlight_widget, home_artwork_path,
 )
 from translations import T
+from juice import juice
 from theme import (
-    HOME_LOGO_BOX, HOME_BREAKPOINT_W, HOME_ART_WIDE_H, HOME_ART_WIDE_FRAC,
-    HOME_ART_COMPACT_W, HOME_BTN_WIDE_W, HOME_GLOW_WIDE, HOME_GLOW_COMPACT,
+    ui_scale,
+    HOME_LOGO_BOX, HOME_DESIGN_SIZE, HOME_SCALE_RANGE, HOME_LEFT_W, HOME_ART_W,
+    HOME_GLOW,
     scaled_font,
 )
 from widgets import (
@@ -133,26 +137,8 @@ def _link_row(name: str, desc: str, url: str) -> QWidget:
 # Página: Inicio (adaptativa: modo panorámico / modo compacto)
 # =============================================================================
 #
-# Un único umbral (theme.HOME_BREAKPOINT_W = 900 px, ancho de la página):
-#
-#   Panorámico (>= 900):  [botones izq] [ilustración cuerpo entero] [botones der]
-#       - logo arriba (centrado) y saludo abajo (centrado)
-#       - ilustración de 340-480 px de alto (según el alto de la página)
-#       - dos columnas de 3 botones de ancho fijo (180-220 px)
-#
-#   Compacto (< 900):     [logo / saludo / rejilla 3x2 de iconos | ilustración]
-#       - controles a la izquierda, ilustración (300-360 px de ancho) a la
-#         derecha, escalada al ancho y anclada al borde inferior de la página
-#         (el borde recorta las piernas: plano medio largo)
-#       - todo alineado a la izquierda
-#
-# Los widgets se crean UNA sola vez; al cruzar el umbral solo se reubican en
-# un layout nuevo (sin recrear ni destruir nada), con las actualizaciones de
-# pintado suspendidas para evitar parpadeos. El cambio solo se hace cuando el
-# modo realmente cambia, no en cada resizeEvent.
-#
-# El resplandor de fondo se pinta en la propia página y se anima entre la
-# posición central (panorámico) y la esquina inferior derecha (compacto).
+# Hay un solo diseño de Inicio; en ventanas grandes queda agrupado al centro.
+
 
 def _clamp(value: float, bounds: tuple) -> float:
     return max(bounds[0], min(bounds[1], value))
@@ -162,13 +148,11 @@ class HomePage(QWidget):
     def __init__(self, on_navigate=None, parent=None):
         super().__init__(parent)
         self._on_navigate = on_navigate
-        self._compact: bool | None = None  # aún sin decidir
-        self._content: QWidget | None = None
-        self._glow = list(HOME_GLOW_WIDE)
-        self._glow_anim: QVariantAnimation | None = None
+        self._scale = 0.0
 
         self._build_widgets()
-        self._apply_mode(compact=False)
+        self._build_layout()
+        self._apply_scale()
 
         # Animación de entrada escalonada: logo -> ilustración -> botones ->
         # texto. Se reproduce una sola vez al mostrarse la página.
@@ -189,6 +173,7 @@ class HomePage(QWidget):
         def _make_button(text_key, icon_file, color_key, action):
             btn = HomeActionButton(T(text_key), find_asset(icon_file), color_key)
             btn.clicked.connect(action)
+            juice(btn, btn.shout)
             return btn
 
         on_navigate = self._on_navigate
@@ -207,19 +192,6 @@ class HomePage(QWidget):
         self.left_btns = [_make_button(*spec) for spec in left_specs]
         self.right_btns = [_make_button(*spec) for spec in right_specs]
         self.all_btns = self.left_btns + self.right_btns
-
-        # Ancho uniforme (el del texto más largo) acotado a 180-220 px en
-        # modo panorámico; en modo compacto se estiran con su celda.
-        self._btn_wide_w = round(_clamp(
-            max(b.sizeHint().width() for b in self.all_btns) + 8, HOME_BTN_WIDE_W))
-
-        # Encabezados de las columnas (solo en modo panorámico).
-        self.col_titles = []
-        for key in ("home_col_info", "home_col_community"):
-            title = QLabel(T(key))
-            apply_font(title, 1.45, bold=True)
-            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.col_titles.append(title)
 
         self.artwork = HomeArtwork(home_artwork_path())
         # Eslogan vertical (SVG autoadaptable) en el costado izquierdo.
@@ -263,6 +235,7 @@ class HomePage(QWidget):
             lbl.setTextFormat(Qt.TextFormat.RichText)
             lbl.setWordWrap(True)
             apply_font(lbl, scale)
+            lbl.setProperty("baseScale", scale)
             if dim:
                 dim_widget(lbl)
             return lbl
@@ -280,137 +253,24 @@ class HomePage(QWidget):
         self.text_block.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
 
     # ------------------------------------------------------------------
-    # Reubicación de widgets entre modos
+    # Un único diseño, escalado con la ventana
     # ------------------------------------------------------------------
-    def _movables(self) -> list[QWidget]:
-        return [self.logo_box, self.artwork, self.slogan, self.text_block,
-                *self.col_titles, *self.all_btns]
-
-    def _apply_mode(self, compact: bool):
-        """Reorganiza (sin recrear) los widgets para el modo indicado."""
-        self.setUpdatesEnabled(False)
-        try:
-            # Sacar los widgets del contenedor viejo antes de destruirlo.
-            for w in self._movables():
-                w.setParent(self)
-            if self._content is not None:
-                self._content.hide()
-                self._content.deleteLater()
-
-            self._content = QWidget(self)
-            root = self.layout()
-            if root is None:
-                root = QVBoxLayout(self)
-                root.setContentsMargins(0, 0, 0, 0)
-                root.setSpacing(0)
-            root.addWidget(self._content, 1)
-
-            if compact:
-                self._layout_compact(self._content)
-            else:
-                self._layout_wide(self._content)
-
-            align = (Qt.AlignmentFlag.AlignLeft if compact
-                     else Qt.AlignmentFlag.AlignHCenter) | Qt.AlignmentFlag.AlignVCenter
-            for lbl in self._text_labels:
-                lbl.setAlignment(align)
-
-            for btn in self.all_btns:
-                btn.set_icon_only(compact)
-                if compact:
-                    btn.setMinimumWidth(0)
-                    btn.setMaximumWidth(16777215)  # QWIDGETSIZE_MAX
-                else:
-                    btn.setFixedWidth(self._btn_wide_w)
-
-            self.artwork.set_compact(compact)
-            self.slogan.set_horizontal(not compact)
-            # Panorámico: logo sin fondo y lema con su mismo ancho.
-            self.logo_box.set_framed(compact)
-            self.slogan.set_length(self.logo_box.logo_width)
-            self._compact = compact
-
-            self._update_artwork_size()
-
-            self._content.show()
-            for w in self._movables():
-                w.setVisible(not (compact and w in self.col_titles))
-        finally:
-            self.setUpdatesEnabled(True)
-        self._animate_glow(HOME_GLOW_COMPACT if compact else HOME_GLOW_WIDE)
-
-    def _layout_wide(self, content: QWidget):
-        outer = QHBoxLayout(content)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addStretch(1)
-
-        central = QWidget()
-        central.setMaximumWidth(880)
-        lay = QVBoxLayout(central)
-        lay.setContentsMargins(32, 24, 32, 8)
-        lay.setSpacing(10)
-
-        lay.addStretch(1)
-        logo_row = QHBoxLayout()
-        logo_row.addStretch(1)
-        logo_row.addWidget(self.logo_box, alignment=Qt.AlignmentFlag.AlignCenter)
-        logo_row.addStretch(1)
-        lay.addLayout(logo_row)
-        # Eslogan horizontal, pequeño, justo debajo del logo.
-        lay.addWidget(self.slogan, 0, Qt.AlignmentFlag.AlignHCenter)
-
-        def _side_column(title: QLabel, buttons: list) -> QWidget:
-            box = QWidget()
-            box.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
-            col = QVBoxLayout(box)
-            col.setContentsMargins(0, 0, 0, 0)
-            col.setSpacing(12)
-            col.addWidget(title)
-            for btn in buttons:
-                col.addWidget(btn, alignment=Qt.AlignmentFlag.AlignHCenter)
-            return box
-
-        # Grupo centrado: columna - ilustración - columna, con separación
-        # fija; el espacio sobrante queda alrededor y no entre ellos.
-        main_row = QHBoxLayout()
-        main_row.setSpacing(36)
-        main_row.addStretch(1)
-        main_row.addWidget(_side_column(self.col_titles[0], self.left_btns),
-                           0, Qt.AlignmentFlag.AlignVCenter)
-        main_row.addWidget(self.artwork, 100)
-        main_row.addWidget(_side_column(self.col_titles[1], self.right_btns),
-                           0, Qt.AlignmentFlag.AlignVCenter)
-        main_row.addStretch(1)
-        lay.addSpacing(8)
-        lay.addLayout(main_row, 100)
-        lay.addSpacing(8)
-        lay.addWidget(self.text_block, 0)
-        # El sobrante va arriba y abajo: logo, lema y saludo quedan junto a
-        # la ilustración en vez de pegados a los bordes de la ventana.
-        lay.addStretch(1)
-
-        # Stretch alto: el contenido ocupa todo el ancho hasta su máximo
-        # (880 px) y solo el sobrante se reparte en los márgenes laterales.
-        outer.addWidget(central, 1000)
-        outer.addStretch(1)
-
-    def _layout_compact(self, content: QWidget):
-        outer = QHBoxLayout(content)
-        outer.setContentsMargins(14, 0, 0, 0)
+    def _build_layout(self):
+        # Toda la composición vive en un bloque con tamaño máximo, que se
+        # centra cuando la ventana es más grande.
+        self._stage = QWidget(self)
+        outer = self._stage_lay = QHBoxLayout(self._stage)
         outer.setSpacing(0)
+        # El tamaño del bloque lo decide la página, no sus hijos.
+        outer.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         outer.addWidget(self.slogan)
 
-        # Zona izquierda (~60 %): logo, saludo y rejilla 3x2 de iconos.
-        left = QVBoxLayout()
-        left.setContentsMargins(24, 20, 12, 12)
-        left.setSpacing(14)
+        # Zona izquierda: logo, saludo y rejilla 3x2 de iconos.
+        self._left = QWidget()
+        left = self._left_lay = QVBoxLayout(self._left)
         left.addWidget(self.logo_box, alignment=Qt.AlignmentFlag.AlignLeft)
         left.addWidget(self.text_block)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
-        # 3 columnas x 2 filas: información arriba, comunidad abajo.
+        grid = self._grid = QGridLayout()
         for row, buttons in enumerate((self.left_btns, self.right_btns)):
             for col, btn in enumerate(buttons):
                 grid.addWidget(btn, row, col)
@@ -418,63 +278,67 @@ class HomePage(QWidget):
             grid.setColumnStretch(col, 1)
         left.addLayout(grid)
         left.addStretch(1)
-        outer.addLayout(left, 1)
+        outer.addWidget(self._left)
+        outer.addStretch(1)
 
-        # Zona derecha (~40 %): ilustración pegada al borde inferior de la
-        # página (sin márgenes), de modo que ese borde recorte las piernas.
+        # Ilustración pegada al borde inferior: ese borde recorta las piernas.
         outer.addWidget(self.artwork, 0)
 
-    # ------------------------------------------------------------------
-    # Tamaño de la ilustración según el modo
-    # ------------------------------------------------------------------
-    def _update_artwork_size(self):
-        art = self.artwork
-        if self._compact:
-            w = round(_clamp(self.width() * 0.40, HOME_ART_COMPACT_W))
-            art.setMinimumSize(w, 120)
-            art.setMaximumSize(w, 16777215)
-        else:
-            h = round(_clamp(self.height() * HOME_ART_WIDE_FRAC, HOME_ART_WIDE_H))
-            art.setMinimumSize(80, 200)  # puede encogerse en ventanas bajas
-            # Ancho ceñido al dibujo, para que las columnas queden cerca.
-            art.setMaximumSize(max(200, round(h / art.aspect) + 24), h)
+        for lbl in self._text_labels:
+            lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        for btn in self.all_btns:
+            btn.set_icon_only(True)
+        self.artwork.set_compact(True)
+        self.slogan.set_horizontal(False)
+
+    def _place_stage(self):
+        base_w, base_h = HOME_DESIGN_SIZE
+        top = HOME_SCALE_RANGE[1] * ui_scale()
+        w = min(self.width(), round(base_w * top))
+        h = min(self.height(), round(base_h * top))
+        self._stage.setGeometry((self.width() - w) // 2, (self.height() - h) // 2, w, h)
+        self.update()
+
+    def _apply_scale(self):
+        base_w, base_h = HOME_DESIGN_SIZE
+        dpi = ui_scale()
+        fit = min(self.width() / (base_w * dpi), self.height() / (base_h * dpi))
+        s = round(_clamp(fit, HOME_SCALE_RANGE), 2)
+        if s == self._scale:
+            return
+        self._scale = s
+
+        def px(v: float) -> int:
+            return round(v * s * dpi)
+
+        self._stage_lay.setContentsMargins(px(14), 0, 0, 0)
+        self._left_lay.setContentsMargins(px(24), px(20), px(12), px(12))
+        self._left_lay.setSpacing(px(14))
+        self._grid.setHorizontalSpacing(px(10))
+        self._grid.setVerticalSpacing(px(10))
+        self._left.setFixedWidth(px(HOME_LEFT_W))
+        self.slogan.set_scale(s * dpi)
+        self.logo_box.set_scale(s * dpi)
+        for lbl in self._text_labels:
+            apply_font(lbl, lbl.property("baseScale") * s)
+        for btn in self.all_btns:
+            btn.set_scale(s * dpi, s)
+        art_w = px(HOME_ART_W)
+        self.artwork.set_scale(s * dpi)
+        self.artwork.setMinimumSize(art_w, 120)
+        self.artwork.setMaximumSize(art_w, 16777215)
+        self.update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = event.size().width() < HOME_BREAKPOINT_W
-        if compact != self._compact:
-            self._apply_mode(compact)
-        else:
-            self._update_artwork_size()
-
+        self._apply_scale()
+        self._place_stage()
 
     # ------------------------------------------------------------------
     # Resplandor de fondo (pintado en la página, animado entre modos)
     # ------------------------------------------------------------------
-    def _animate_glow(self, target):
-        if self._glow_anim is None:
-            self._glow_anim = QVariantAnimation(self)
-            self._glow_anim.setDuration(260)
-            self._glow_anim.setStartValue(0.0)
-            self._glow_anim.setEndValue(1.0)
-            self._glow_anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-            self._glow_anim.valueChanged.connect(self._on_glow_step)
-        anim = self._glow_anim
-        anim.stop()
-        self._glow_from = list(self._glow)
-        self._glow_to = list(target)
-        if not self.isVisible():
-            self._glow = list(target)
-            self.update()
-            return
-        anim.start()
-
-    def _on_glow_step(self, t):
-        self._glow = [a + (b - a) * t for a, b in zip(self._glow_from, self._glow_to)]
-        self.update()
-
     def paintEvent(self, event):
-        cx, cy, rxf, ryf = self._glow
+        cx, cy, rxf, ryf = HOME_GLOW
         w, h = self.width(), self.height()
         if w <= 0 or h <= 0:
             return
@@ -487,8 +351,10 @@ class HomePage(QWidget):
             c = QColor(halo)
             c.setAlpha(alpha)
             grad.setColorAt(pos, c)
-        painter.translate(cx * w, cy * h)
-        painter.scale(min(rxf * w, 420.0), ryf * h)
+        stage = self._stage.geometry()
+        w, h = stage.width(), stage.height()
+        painter.translate(stage.x() + cx * w, stage.y() + cy * h)
+        painter.scale(min(rxf * w, 420.0 * self._scale * ui_scale()), ryf * h)
         painter.setBrush(grad)
         painter.drawEllipse(QPointF(0, 0), 1.0, 1.0)
         painter.end()
@@ -625,22 +491,16 @@ def build_tools_page() -> QWidget:
     # Badge con las actualizaciones pendientes (cálculo en segundo plano).
     update_card = cards.get("tool_update")
     if update_card is not None:
-        worker = UpdatesCountWorker(widget)
-
         def _apply(count):
-            if count:
+            # La tarjeta puede haberse destruido mientras se contaba.
+            if count and isValid(update_card):
                 update_card.set_badge(count, T("tool_badge_updates").replace("{n}", str(count)))
 
-        worker.finished_count.connect(_apply)
-        widget._updates_worker = worker   # evita que el GC destruya el hilo
-        worker.start()
+        UpdatesCountWorker(_apply).start()
 
     resources_card = cards.get("tool_resources")
     if resources_card is not None:
-        res_worker = ResourcesStatusWorker(widget)
-        res_worker.finished_status.connect(resources_card.set_attention)
-        widget._resources_worker = res_worker
-        res_worker.start()
+        ResourcesStatusWorker(resources_card.set_attention).start()
 
     return widget
 

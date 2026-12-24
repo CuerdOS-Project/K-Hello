@@ -196,5 +196,8 @@
   "social_grp_dev": "Garapena eta kodea",
   "social_grp_broadcast": "Iragarpenak eta hedapena",
   "intro_hello": "Kaixo",
-  "intro_skip": "Egin klik jarraitzeko"
+  "intro_skip": "Egin klik jarraitzeko",
+  "juice_install": "Instalatu!",
+  "juice_try": "Probatu!",
+  "juice_words": "Linux!|Vera!|Yelena!|GNU!|Void!|CuerdOS!"
 }

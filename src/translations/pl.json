@@ -196,5 +196,8 @@
   "social_grp_dev": "Rozwój i kod",
   "social_grp_broadcast": "Ogłoszenia i promocja",
   "intro_hello": "Cześć",
-  "intro_skip": "Kliknij, aby kontynuować"
+  "intro_skip": "Kliknij, aby kontynuować",
+  "juice_install": "Instaluj!",
+  "juice_try": "Wypróbuj!",
+  "juice_words": "Linux!|Vera!|Yelena!|GNU!|Void!|CuerdOS!"
 }

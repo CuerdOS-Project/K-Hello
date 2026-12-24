@@ -24,7 +24,7 @@ from core import (
     autostart_is_enabled, autostart_enable, autostart_disable,
 )
 from translations import T, set_language
-from theme import scaled_font
+from theme import scaled_font, fit_to_screen
 from sidebar import Sidebar
 from pages import (
     build_home_page, build_social_page, build_tools_page,
@@ -64,8 +64,8 @@ _PAGE_ORDER = ["home", "social", "tools", "newuser", "support"]
 class KHelloWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setMinimumSize(825, 610)
-        self.resize(850, 650)
+        self.setMinimumSize(*fit_to_screen(825, 610))
+        self.resize(*fit_to_screen(850, 650))
 
         app_icon = QIcon.fromTheme(APP_ID)
         if app_icon.isNull():

@@ -196,5 +196,8 @@
   "social_grp_dev": "Разработка и код",
   "social_grp_broadcast": "Объявления и охват",
   "intro_hello": "Привет",
-  "intro_skip": "Нажмите, чтобы продолжить"
+  "intro_skip": "Нажмите, чтобы продолжить",
+  "juice_install": "Установить!",
+  "juice_try": "Попробовать!",
+  "juice_words": "Линукс!|Вера!|Елена!|ГНУ!|Войд!|CuerdOS!"
 }

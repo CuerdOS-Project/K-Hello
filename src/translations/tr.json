@@ -196,5 +196,8 @@
   "social_grp_dev": "Geliştirme ve kod",
   "social_grp_broadcast": "Duyurular ve tanıtım",
   "intro_hello": "Merhaba",
-  "intro_skip": "Devam etmek için tıklayın"
+  "intro_skip": "Devam etmek için tıklayın",
+  "juice_install": "Kur!",
+  "juice_try": "Dene!",
+  "juice_words": "Linux!|Vera!|Yelena!|GNU!|Void!|CuerdOS!"
 }

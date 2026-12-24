@@ -196,5 +196,8 @@
   "social_grp_dev": "Desenvolupament i codi",
   "social_grp_broadcast": "Anuncis i difusió",
   "intro_hello": "Bon dia",
-  "intro_skip": "Fes clic per continuar"
+  "intro_skip": "Fes clic per continuar",
+  "juice_install": "Instal·la!",
+  "juice_try": "Prova!",
+  "juice_words": "Linux!|Vera!|Yelena!|GNU!|Void!|CuerdOS!"
 }

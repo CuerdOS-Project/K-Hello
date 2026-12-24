@@ -196,5 +196,8 @@
   "social_grp_dev": "開発とコード",
   "social_grp_broadcast": "お知らせと情報発信",
   "intro_hello": "こんにちは",
-  "intro_skip": "クリックして続行"
+  "intro_skip": "クリックして続行",
+  "juice_install": "インストール!",
+  "juice_try": "お試し!",
+  "juice_words": "リナックス!|ベラ!|イェレナ!|グヌー!|ボイド!|CuerdOS!"
 }

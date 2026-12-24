@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from core import find_asset
+from theme import ui_scale
 from translations import (
     T, AVAILABLE_LANGUAGES, get_language_pref, detect_system_locale,
 )
@@ -48,7 +49,7 @@ class Sidebar(QWidget):
         self.on_settings = on_settings
         self.on_language_changed = on_language_changed
 
-        self.setFixedHeight(56)
+        self.setFixedHeight(round(56 * ui_scale()))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self._build_ui()

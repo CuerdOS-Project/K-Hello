@@ -6,9 +6,14 @@ widgets.py — Componentes Qt reutilizables de K-Hello.
 
 from __future__ import annotations
 
+import threading
+
+from shiboken6 import isValid
+
+from translations import get_language
 import os
 
-from PySide6.QtCore import (Qt, QByteArray, QEvent, QTimer, QSize, QPoint, QPointF, QRectF, QSizeF, QVariantAnimation, QEasingCurve, QThread, Signal,
+from PySide6.QtCore import (Qt, QByteArray, QEvent, QTimer, QSize, QPoint, QPointF, QRectF, QSizeF, QVariantAnimation, QEasingCurve, QObject, Signal,
                             QPropertyAnimation, QObject)
 from PySide6.QtGui import QRegion, QPainter, QPen, QColor, QPixmap, QPolygonF, QIcon, QPalette, QPainterPath, QLinearGradient, QRadialGradient
 from PySide6.QtSvg import QSvgRenderer
@@ -356,7 +361,8 @@ class GhostButton(QPushButton):
         p.setBrush(fill)
         p.drawRoundedRect(r, self._radius, self._radius)
         p.end()
-        super().paintEvent(event)
+        if not getattr(self, "_hide_text", False):   # juice.py anima el texto
+            super().paintEvent(event)
 
 
 def make_card(
@@ -614,7 +620,7 @@ class AccentButton(QPushButton):
         painter.setPen(QPen(self._border_color(), 1))
         painter.drawRoundedRect(rect, self._radius, self._radius)
 
-        text = self.text()
+        text = "" if getattr(self, "_hide_text", False) else self.text()
         if text:  # modo botón: icono + texto centrados
             fg = self._fg_color()
             if not self.isEnabled():
@@ -696,6 +702,7 @@ class HomeActionButton(QPushButton):
         self._svg_path = svg_icon_path
         self._label = text
         self._icon_only = False
+        self._scale = self._font_scale = 1.0
         self.setAccessibleName(text)
         self.setFlat(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -723,7 +730,7 @@ class HomeActionButton(QPushButton):
         pal.setColor(QPalette.ColorRole.ButtonText, self._fg)
         self.setPalette(pal)
         self._updating_palette = False
-        icon = tinted_icon(self._svg_path, self._fg, 30 if self._icon_only else 22)
+        icon = tinted_icon(self._svg_path, self._fg, self.iconSize().width())
         self.setIcon(icon if not icon.isNull() else QIcon())
 
     def changeEvent(self, event):
@@ -738,9 +745,16 @@ class HomeActionButton(QPushButton):
         # cual (ignora setMinimumHeight), así que hay que fijar aquí la
         # altura real deseada del botón para que no se comprima.
         if self._icon_only:
-            return QSize(72, 76)
+            return QSize(round(72 * self._scale), round(76 * self._scale))
         hint = super().sizeHint()
         return QSize(max(hint.width(), 160), 56)
+
+    def shout(self) -> str:
+        """El nombre del botón, como exclamación para juice.py."""
+        label = self._label.strip()
+        if label.endswith(("!", "?", "！", "？")):
+            return label
+        return f"¡{label}!" if get_language() == "es" else f"{label}!"
 
     def set_icon_only(self, icon_only: bool):
         """Mosaico solo-icono (el nombre pasa al tooltip) o icono + texto."""
@@ -754,6 +768,16 @@ class HomeActionButton(QPushButton):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus if icon_only
                             else Qt.FocusPolicy.StrongFocus)
         self.setIconSize(QSize(size, size))
+        self._apply_palette_colors()
+        self.updateGeometry()
+
+    def set_scale(self, s: float, font_scale: float):
+        """Escala el mosaico. ``s`` para píxeles; ``font_scale`` para el
+        texto, que en puntos ya crece solo con el DPI."""
+        self._scale = s
+        self._font_scale = font_scale
+        self.setMinimumHeight(round(76 * s))
+        self.setIconSize(QSize(round(30 * s), round(30 * s)))
         self._apply_palette_colors()
         self.updateGeometry()
 
@@ -796,11 +820,12 @@ class HomeActionButton(QPushButton):
         grad.setColorAt(1.0, color.darker(106))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(grad)
-        painter.drawRoundedRect(r, 12, 12)
+        painter.drawRoundedRect(r, 12 * self._scale, 12 * self._scale)
         edge = QColor(255, 255, 255, 34 if self.isEnabled() else 12)
         painter.setPen(QPen(edge, 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 11.5, 11.5)
+        painter.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5),
+                                11.5 * self._scale, 11.5 * self._scale)
         if self._icon_only:
             self._paint_tile(painter)
             painter.end()
@@ -809,16 +834,16 @@ class HomeActionButton(QPushButton):
         super().paintEvent(event)
 
     def _paint_tile(self, painter: QPainter):
-        """Icono centrado que, al acercar el cursor (o con foco de teclado),
-        sube y deja aparecer el nombre debajo."""
-        t = 1.0 if self.hasFocus() else self._hover_progress
+        """Icono centrado; con foco de teclado sube y muestra el nombre. Con el
+        cursor, el nombre lo lanza juice.py."""
+        t = 1.0 if self.hasFocus() else 0.0
         size = self.iconSize().width()
         x = (self.width() - size) // 2
-        y = round((self.height() - size) / 2.0 - 14 * t)
+        y = round((self.height() - size) / 2.0 - 14 * self._scale * t)
         self.icon().paint(painter, x, y, size, size)
         if t <= 0.0:
             return
-        painter.setFont(scaled_font(self.font(), 0.8, bold=True))
+        painter.setFont(scaled_font(self.font(), 0.8 * self._font_scale, bold=True))
         color = QColor(self._fg)
         color.setAlphaF(color.alphaF() * t)
         painter.setPen(color)
@@ -829,69 +854,33 @@ class HomeActionButton(QPushButton):
 
 
 class LogoBox(QLabel):
-    """Muestra el logo/alfalogo de la distro dentro de un panel translúcido
-    (glassmorphism sutil) que lo enmarca y lo separa de la barra superior y
-    del saludo. La imagen siempre cabe en la caja estándar
-    (theme.HOME_LOGO_BOX), centrada y manteniendo proporción; el panel
-    añade un relleno (theme.HOME_LOGO_PADDING) alrededor. Los colores del
-    panel salen de la paleta, así que sirve en tema claro y oscuro."""
+    """Alfalogo de la distro, sin fondo, recortado a su dibujo para que quede
+    alineado con el saludo. Cabe en ``box_size`` x escala, sin deformarse."""
 
     def __init__(self, image_path: str, box_size: tuple[int, int], parent=None):
         super().__init__(parent)
-        w, h = box_size
         self._box = box_size
-        self._framed = True
-        self.logo_width = w  # ancho visible del alfalogo (px lógicos)
-        pad_x, pad_y = HOME_LOGO_PADDING
-        self.setFixedSize(w + 2 * pad_x, h + 2 * pad_y)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        if image_path and os.path.isfile(image_path):
-            pix = QPixmap(image_path)
-            if not pix.isNull():
-                dpr = _display_dpr()
-                scaled = pix.scaled(
-                    round(w * dpr), round(h * dpr), Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation)
-                scaled.setDevicePixelRatio(dpr)
-                self.setPixmap(scaled)
-                # Ancho de lo dibujado, sin los márgenes transparentes.
-                ink = QRegion(scaled.mask()).boundingRect()
-                self.logo_width = round((ink.width() or scaled.width()) / dpr)
+        source = QPixmap(image_path) if image_path and os.path.isfile(image_path) else QPixmap()
+        if not source.isNull():
+            ink = QRegion(source.mask()).boundingRect()
+            if not ink.isEmpty():
+                source = source.copy(ink)
+        self._source = source
+        self.set_scale(1.0)
 
-    def set_framed(self, framed: bool):
-        """Con panel translúcido, o solo el logo (sin fondo ni relleno)."""
-        self._framed = framed
-        w, h = self._box
-        pad_x, pad_y = HOME_LOGO_PADDING if framed else (0, 0)
-        self.setFixedSize(w + 2 * pad_x, h + 2 * pad_y)
-        self.update()
-
-    def paintEvent(self, event):
-        if not self._framed:
-            super().paintEvent(event)
+    def set_scale(self, s: float):
+        """Redibuja desde el original, a píxeles físicos (HiDPI)."""
+        w, h = round(self._box[0] * s), round(self._box[1] * s)
+        if self._source.isNull():
+            self.setFixedSize(w, h)
             return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fg = self.palette().color(QPalette.ColorRole.WindowText)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        radius = r.height() / 2.0 if r.height() < 90 else 20.0
-
-        # Cristal: velo claro arriba que se desvanece hacia abajo.
-        grad = QLinearGradient(0, r.top(), 0, r.bottom())
-        top = QColor(fg); top.setAlpha(26)
-        bot = QColor(fg); bot.setAlpha(8)
-        grad.setColorAt(0.0, top)
-        grad.setColorAt(1.0, bot)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(grad)
-        painter.drawRoundedRect(r, radius, radius)
-
-        border = QColor(fg); border.setAlpha(46)
-        painter.setPen(QPen(border, 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(r, radius, radius)
-        painter.end()
-        super().paintEvent(event)
+        dpr = self.devicePixelRatioF()
+        scaled = self._source.scaled(
+            round(w * dpr), round(h * dpr), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation)
+        scaled.setDevicePixelRatio(dpr)
+        self.setFixedSize(round(scaled.width() / dpr), round(scaled.height() / dpr))
+        self.setPixmap(scaled)
 
 
 class SloganStrip(QWidget):
@@ -943,6 +932,15 @@ class SloganStrip(QWidget):
             self.setFixedWidth(self.V_MIN_W)
             self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
             self._fit_width()
+        self.update()
+
+    def set_scale(self, s: float):
+        self.V_MIN_W = round(SloganStrip.V_MIN_W * s)
+        self.V_MAX_W = round(SloganStrip.V_MAX_W * s)
+        self.V_MARGIN = round(SloganStrip.V_MARGIN * s)
+        self._cache_key = None
+        self.setFixedWidth(self.V_MIN_W)
+        self._fit_width()
         self.update()
 
     def set_length(self, length: int):
@@ -1062,6 +1060,12 @@ class HomeArtwork(QWidget):
             return 1.0
         return self._source.height() / max(1, self._source.width())
 
+    def set_scale(self, s: float):
+        self.TOP_INSET = round(HomeArtwork.TOP_INSET * s)
+        self.FADE_H = round(HomeArtwork.FADE_H * s)
+        self._cache_key = None
+        self.update()
+
     def set_compact(self, compact: bool):
         if compact != self._compact:
             self._compact = compact
@@ -1164,17 +1168,16 @@ class HomeArtwork(QWidget):
 
 class EntranceAnimator:
     """Animación de entrada escalonada: cada widget aparece con fundido y un
-    ligero desplazamiento hacia arriba, uno tras otro (logo, personajes,
+    uno tras otro (logo, personajes,
     botones laterales, texto). Se reproduce una sola vez, la primera vez que
     la página se muestra y ya tiene su geometría final.
 
     Uso: ``EntranceAnimator([(widget, retraso_ms), ...]).attach(contenedor)``.
     Los widgets arrancan invisibles (opacidad 0) para evitar un destello."""
 
-    def __init__(self, steps, duration: int = 420, offset: int = 16):
+    def __init__(self, steps, duration: int = 420):
         self._steps = list(steps)
         self._duration = duration
-        self._offset = offset
         self._played = False
         self._anims = []
         self._effects = {}
@@ -1198,24 +1201,17 @@ class EntranceAnimator:
 
     def _start(self):
         for widget, delay in self._steps:
-            end = widget.pos()
-            QTimer.singleShot(delay, lambda w=widget, e=end: self._run_one(w, e))
+            QTimer.singleShot(delay, lambda w=widget: self._run_one(w))
 
-    def _run_one(self, widget: QWidget, end: QPoint):
+    def _run_one(self, widget: QWidget):
         eff = self._effects.get(widget)
-        if eff is None:
-            return
+        if eff is None or not isValid(widget) or not isValid(eff):
+            return   # la página se reconstruyó antes de que saltara el retardo
         group_fade = QPropertyAnimation(eff, b"opacity", widget)
         group_fade.setDuration(self._duration)
         group_fade.setStartValue(0.0)
         group_fade.setEndValue(1.0)
         group_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-
-        slide = QPropertyAnimation(widget, b"pos", widget)
-        slide.setDuration(self._duration)
-        slide.setStartValue(QPoint(end.x(), end.y() + self._offset))
-        slide.setEndValue(end)
-        slide.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         def _finish(w=widget):
             # Quitar el efecto al terminar: evita el coste de renderizado
@@ -1224,8 +1220,7 @@ class EntranceAnimator:
             self._effects.pop(w, None)
 
         group_fade.finished.connect(_finish)
-        self._anims.extend([group_fade, slide])
-        slide.start()
+        self._anims.extend([group_fade])
         group_fade.start()
 
 
@@ -1246,7 +1241,7 @@ def _square_pixmap(pixmap: QPixmap, side_len: int, radius: int) -> QPixmap:
     """Recorta y escala un QPixmap a un cuadrado perfecto de ``side_len``
     píxeles lógicos con esquinas redondeadas de ``radius``, admite
     pixmaps HiDPI (devicePixelRatio > 1)."""
-    dpr = pixmap.devicePixelRatio() or 1.0
+    dpr = _display_dpr()
     side = round(side_len * dpr)
     scaled = pixmap.scaled(
         side, side, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
@@ -1282,7 +1277,13 @@ class SquareImageLabel(QLabel):
         self.setFixedSize(side_len, side_len)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+    def set_side(self, side: int, radius: int):
+        self._side_len, self._radius = side, radius
+        self.setFixedSize(side, side)
+        self.set_image_path(getattr(self, "_path", None))
+
     def set_image_path(self, path: str | None):
+        self._path = path
         if path and os.path.isfile(path):
             src = QPixmap(path)
             if not src.isNull():
@@ -1316,6 +1317,10 @@ class CircleIconButton(QPushButton):
         self._hover = False
         self.update()
         super().leaveEvent(event)
+
+    def set_diameter(self, diameter: int):
+        self._diameter = diameter
+        self.setFixedSize(diameter, diameter)
 
     def set_highlighted(self, value: bool):
         """Marca el botón como la acción principal (p. ej. Siguiente en la
@@ -1380,21 +1385,45 @@ class CircleIconButton(QPushButton):
 # Tarjetas de la página de Herramientas
 # =============================================================================
 
-class UpdatesCountWorker(QThread):
+# Workers en ejecución: se guardan aquí, y no en la página, para que sigan
+# vivos aunque la página se destruya (p. ej. al cambiar de idioma).
+_RUNNING_WORKERS = set()
+
+
+class _BackgroundWorker(QObject):
+    """Ejecuta _work() en un hilo daemon y entrega el resultado por señal.
+
+    No usa QThread: destruir uno en ejecución (al reconstruir las páginas o
+    al cerrar la app) aborta el proceso."""
+    _done = Signal(object)
+
+    def __init__(self, signal_target):
+        super().__init__()
+        self._done.connect(signal_target)
+
+    def start(self):
+        _RUNNING_WORKERS.add(self)
+        self._done.connect(self._release)   # se conecta al final: corre el último
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        self._done.emit(self._work())
+
+    def _release(self, _result):
+        _RUNNING_WORKERS.discard(self)
+
+
+class UpdatesCountWorker(_BackgroundWorker):
     """Cuenta las actualizaciones pendientes fuera del hilo de la interfaz
     (xbps-install/apt pueden tardar unos segundos)."""
-    finished_count = Signal(object)   # int | None
-
-    def run(self):
-        self.finished_count.emit(count_pending_updates())
+    def _work(self):
+        return count_pending_updates()
 
 
-class ResourcesStatusWorker(QThread):
+class ResourcesStatusWorker(_BackgroundWorker):
     """Pregunta a Kontrol si el Área de Recursos necesita atención."""
-    finished_status = Signal(object)   # bool | None
-
-    def run(self):
-        self.finished_status.emit(resources_need_attention())
+    def _work(self):
+        return resources_need_attention()
 
 
 class ToolCard(QPushButton):

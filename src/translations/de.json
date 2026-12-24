@@ -196,5 +196,8 @@
   "social_grp_dev": "Entwicklung und Code",
   "social_grp_broadcast": "Ankündigungen und Reichweite",
   "intro_hello": "Hallo",
-  "intro_skip": "Zum Fortfahren klicken"
+  "intro_skip": "Zum Fortfahren klicken",
+  "juice_install": "Installieren!",
+  "juice_try": "Ausprobieren!",
+  "juice_words": "Linux!|Vera!|Yelena!|GNU!|Void!|CuerdOS!"
 }

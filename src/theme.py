@@ -81,20 +81,14 @@ HOME_FG_LIGHT = "#FFFFFF"
 # incluido el rosa, para mantener buen contraste sobre la paleta oscura).
 HOME_LIGHT_BACKGROUNDS = set()
 
-# Página de Inicio adaptativa (ver pages.HomePage):
-#   - ancho >= HOME_BREAKPOINT_W  -> modo panorámico (3 columnas)
-#   - ancho <  HOME_BREAKPOINT_W  -> modo compacto (controles / ilustración)
-HOME_BREAKPOINT_W = 900
-# Panorámico: alto de la ilustración (cuerpo entero) según el alto de página.
-HOME_ART_WIDE_H    = (340, 480)
-HOME_ART_WIDE_FRAC = 0.62
-# Compacto: ancho de la columna derecha de la ilustración.
-HOME_ART_COMPACT_W = (300, 360)
-# Ancho fijo de los botones en modo panorámico.
-HOME_BTN_WIDE_W    = (180, 220)
-# Resplandor de fondo (cx, cy, rx/ancho, ry/alto) por modo.
-HOME_GLOW_WIDE    = (0.50, 0.52, 0.30, 0.42)
-HOME_GLOW_COMPACT = (0.75, 0.70, 0.30, 0.42)
+# Página de Inicio (ver pages.HomePage): un solo diseño, centrado y con tope.
+# Tamaño de página (ancho, alto) al que corresponde la escala 1.
+HOME_DESIGN_SIZE = (850, 510)
+HOME_SCALE_RANGE = (0.6, 1.25)   # el 1.25 es el tope del bloque centrado
+HOME_LEFT_W      = 420      # columna de logo, saludo y botones
+HOME_ART_W       = 340      # columna de la ilustración
+# Resplandor de fondo (cx, cy, rx/ancho, ry/alto).
+HOME_GLOW        = (0.75, 0.70, 0.30, 0.42)
 HOME_LOGO_BOX        = (240, 84)
 # Relleno del panel translúcido (glassmorphism) alrededor del logo.
 HOME_LOGO_PADDING    = (28, 10)
@@ -104,6 +98,27 @@ HOME_LOGO_PADDING    = (28, 10)
 # Helpers de tema nativo (sin QSS): fuentes en puntos, colores por rol de
 # paleta y colores semánticos. Ver GUIA_TEMA_NATIVO_QT6.md.
 # =============================================================================
+
+def ui_scale() -> float:
+    """Factor por DPI de fuentes (XFCE «PPP», Xft.dpi 120/144/192).
+
+    El devicePixelRatio (HiDPI «real») ya lo aplica Qt solo. Pero cuando el
+    escritorio sube únicamente el DPI, las fuentes crecen y las medidas en
+    píxeles no: hay que multiplicarlas por este factor."""
+    screen = QGuiApplication.primaryScreen()
+    return max(1.0, screen.logicalDotsPerInch() / 96.0) if screen else 1.0
+
+
+def fit_to_screen(w: int, h: int, margin: int = 48) -> tuple[int, int]:
+    """Tamaño de diseño llevado al DPI, sin salirse de la pantalla."""
+    f = ui_scale()
+    screen = QGuiApplication.primaryScreen()
+    w, h = round(w * f), round(h * f)
+    if screen:
+        area = screen.availableGeometry()
+        w, h = min(w, area.width() - 8), min(h, area.height() - margin)
+    return w, h
+
 
 def scaled_font(base: QFont | None = None, scale: float = 1.0,
                 bold: bool = False, italic: bool = False) -> QFont:
